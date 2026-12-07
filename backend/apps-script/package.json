@@ -1,0 +1,20 @@
+{
+  "name": "fam-apps-script",
+  "private": true,
+  "description": "Fam backend: Google Apps Script web app (clasp project). Jest covers the pure-logic modules.",
+  "scripts": {
+    "test": "jest",
+    "push": "clasp push",
+    "deploy": "clasp deploy -i $DEPLOYMENT_ID"
+  },
+  "devDependencies": {
+    "@google/clasp": "^2.4.2",
+    "jest": "^29.7.0"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "roots": [
+      "<rootDir>/test"
+    ]
+  }
+}

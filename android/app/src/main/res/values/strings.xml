@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Fam</string>
+
+    <!-- Debug screen (Phase 0) -->
+    <string name="debug_title">Backend connection</string>
+    <string name="debug_endpoint_label">Web app URL (…/exec)</string>
+    <string name="debug_test_connection">Test connection</string>
+    <string name="debug_ok">Connected. API v%1$d · minimum app version %2$d · %3$d ms</string>
+    <string name="debug_error">%1$s: %2$s (%3$d ms)</string>
+    <string name="debug_hint">Set fam.endpoint in android/local.properties to prefill this field.</string>
+    <string name="debug_build">Build %1$s (%2$d)</string>
+</resources>

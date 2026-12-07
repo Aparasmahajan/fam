@@ -1,0 +1,29 @@
+# --- Secrets (never commit) ---
+google-services.json
+local.properties
+.clasp.json
+*.jks
+*.keystore
+keystore.properties
+
+# --- Node / backend ---
+node_modules/
+coverage/
+npm-debug.log*
+
+# --- Android / Gradle ---
+.gradle/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+.idea/
+*.iml
+.kotlin/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.vscode/
