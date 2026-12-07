@@ -1,6 +1,6 @@
 # Fam backend — setup & deploy runbook
 
-No secrets in this file. The web app URL is fine to record here (every request is authenticated anyway).
+No secrets in this file. The repo is public, so don't record the live web app URL or IDs here either (see "Current deployment").
 
 ## One-time setup (sheet owner, ~10 min)
 
@@ -12,10 +12,11 @@ No secrets in this file. The web app URL is fine to record here (every request i
    cd backend/apps-script
    clasp create --type sheets --title "Fam DB" --rootDir .
    ```
+   Turn on the Apps Script API first (https://script.google.com/home/usersettings), or `create` makes the sheet and then fails on the script. Don't retry with `--parentId`: with `--type sheets`, clasp 2.4 ignores it and makes a second sheet. Delete the orphan sheet instead.
    This creates the spreadsheet + bound script and writes `.clasp.json` (gitignored). `clasp create` may overwrite `appsscript.json`: if it does, restore it from git (`git checkout appsscript.json`, once committed) or copy it back from this repo.
 3. **Link GCP project**: Apps Script editor → Project Settings → Google Cloud Platform project → change to the Firebase **project number** (needed for FCM in Phase 2).
 4. **Push code**: `npm install && npm test && clasp push`.
-5. **Run `setup`**: in the Apps Script editor, pick `setup` → Run → grant the scopes. It is safe to run again: it only adds missing tabs, columns and Config keys.
+5. **Run `setup`**: in the Apps Script editor, pick `setup` in the function dropdown (it defaults to the first function in the file, `missingHeaders`) → Run → grant the scopes. It is safe to run again: it only adds missing tabs, columns and Config keys.
    - Check that the spreadsheet has the tabs Users, Groups, Members, Latest, Places, Events and Config.
    - Put the Firebase project ID into the Config `fcm_project_id` row.
    - `create_code` (Config tab) is what a first-time user needs to create a group. Share it privately.
@@ -41,8 +42,4 @@ npm test && clasp push && clasp deploy -i "$DEPLOYMENT_ID" -d "<what changed>"
 
 ## Current deployment
 
-| | |
-|---|---|
-| Web app URL | _not deployed yet_ |
-| Deployment ID | _not deployed yet_ |
-| Spreadsheet | _(owner's Drive) "Fam DB"_ |
+The repo is public, so the live URL and IDs are not recorded here. The owner keeps them in the local `context.md` (gitignored) under "Deployment".

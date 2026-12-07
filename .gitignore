@@ -27,3 +27,6 @@ captures/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# --- Local notes ---
+context.md
