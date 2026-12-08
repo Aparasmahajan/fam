@@ -8,6 +8,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import timber.log.Timber
 
 /** Builds envelopes, calls the endpoint, and maps every outcome to [ApiResult]. Never throws (except cancellation). */
@@ -47,8 +48,54 @@ class ApiClient @Inject constructor(
         }
     }
 
+    /** Typed variant: encodes [body] with [inSer] as the envelope's `data`. */
+    suspend fun <I, T> call(
+        endpoint: String,
+        action: String,
+        inSer: KSerializer<I>,
+        body: I,
+        out: KSerializer<T>,
+        auth: AuthDto? = null,
+    ): ApiResult<T> = call(endpoint, action, out, json.encodeToJsonElement(inSer, body).jsonObject, auth)
+
     suspend fun health(endpoint: String): ApiResult<HealthData> =
         call(endpoint, "health", HealthData.serializer())
+
+    suspend fun createGroup(endpoint: String, req: CreateGroupReq, auth: AuthDto?) =
+        call(endpoint, "createGroup", CreateGroupReq.serializer(), req, CreateGroupRes.serializer(), auth)
+
+    suspend fun joinGroup(endpoint: String, req: JoinGroupReq, auth: AuthDto?) =
+        call(endpoint, "joinGroup", JoinGroupReq.serializer(), req, JoinGroupRes.serializer(), auth)
+
+    suspend fun leaveGroup(endpoint: String, groupId: String, auth: AuthDto) =
+        call(endpoint, "leaveGroup", GroupIdReq.serializer(), GroupIdReq(groupId), EmptyDto.serializer(), auth)
+
+    suspend fun updateGroup(endpoint: String, req: UpdateGroupReq, auth: AuthDto) =
+        call(endpoint, "updateGroup", UpdateGroupReq.serializer(), req, UpdateGroupRes.serializer(), auth)
+
+    suspend fun regenerateInvite(endpoint: String, groupId: String, auth: AuthDto) =
+        call(endpoint, "regenerateInvite", GroupIdReq.serializer(), GroupIdReq(groupId), InviteRes.serializer(), auth)
+
+    suspend fun setRole(endpoint: String, req: MemberReq, auth: AuthDto) =
+        call(endpoint, "setRole", MemberReq.serializer(), req, EmptyDto.serializer(), auth)
+
+    suspend fun removeMember(endpoint: String, req: MemberReq, auth: AuthDto) =
+        call(endpoint, "removeMember", MemberReq.serializer(), req, EmptyDto.serializer(), auth)
+
+    suspend fun deleteGroup(endpoint: String, groupId: String, auth: AuthDto) =
+        call(endpoint, "deleteGroup", GroupIdReq.serializer(), GroupIdReq(groupId), EmptyDto.serializer(), auth)
+
+    suspend fun updateProfile(endpoint: String, req: UpdateProfileReq, auth: AuthDto) =
+        call(endpoint, "updateProfile", UpdateProfileReq.serializer(), req, UpdateProfileRes.serializer(), auth)
+
+    suspend fun setSharing(endpoint: String, req: SetSharingReq, auth: AuthDto) =
+        call(endpoint, "setSharing", SetSharingReq.serializer(), req, EmptyDto.serializer(), auth)
+
+    suspend fun pushLocations(endpoint: String, points: List<PointDto>, auth: AuthDto) =
+        call(endpoint, "pushLocations", PushLocationsReq.serializer(), PushLocationsReq(points), PushLocationsRes.serializer(), auth)
+
+    suspend fun getGroupState(endpoint: String, req: GroupStateReq, auth: AuthDto) =
+        call(endpoint, "getGroupState", GroupStateReq.serializer(), req, GroupStateRes.serializer(), auth)
 
     companion object {
         const val API_VERSION = 1

@@ -1,11 +1,12 @@
 require('./helpers');
 const { ApiError } = require('../src/Util');
-const { dispatch, ROUTES } = require('../src/Main');
+const { dispatch, handleHealth } = require('../src/Main');
 
 function ctx(overrides = {}) {
   let t = 1_000;
   return {
-    routes: ROUTES,
+    routes: { health: { auth: 'none', fn: handleHealth } },
+    withLock: fn => fn(),
     cfg: k => ({ app_min_version: 5 }[k]),
     now: () => (t += 10),
     authenticate: () => { throw new ApiError('AUTH_INVALID'); },
@@ -68,6 +69,18 @@ describe('dispatch', () => {
     }));
     expect(calls).toEqual([['auth', false], ['rl', 'u_abc'], 'fn']);
     expect(envelope.data).toEqual({ id: 'u_abc', d: { x: 1 } });
+  });
+
+  test('lock routes run inside withLock, others do not', () => {
+    const seen = [];
+    const routes = {
+      w: { auth: 'none', lock: true, fn: () => seen.push('w') },
+      r: { auth: 'none', fn: () => seen.push('r') },
+    };
+    const withLock = jest.fn(fn => { seen.push('lock'); return fn(); });
+    dispatch(body({ action: 'w' }), ctx({ routes, withLock }));
+    dispatch(body({ action: 'r' }), ctx({ routes, withLock }));
+    expect(seen).toEqual(['lock', 'w', 'r']);
   });
 
   test('array data is treated as an empty object', () => {

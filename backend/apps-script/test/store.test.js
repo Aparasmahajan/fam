@@ -1,4 +1,4 @@
-const { headerIndex, rowToObj, objToRow, patchRow } = require('../src/Store');
+const { headerIndex, rowToObj, objToRow, toCell, columnRuns } = require('../src/Store');
 
 const H = ['user_id', 'name', 'status'];
 
@@ -21,10 +21,15 @@ test('objToRow ignores unknown keys and blanks missing/null ones, keeps 0 and fa
   expect(objToRow(['n', 'b'], { n: 0, b: false })).toEqual([0, false]);
 });
 
-test('patchRow changes only the given columns', () => {
-  expect(patchRow(H, ['u_1', 'Asha', 'active'], { status: 'deleted' })).toEqual(['u_1', 'Asha', 'deleted']);
+test('toCell quote-prefixes non-empty strings only', () => {
+  expect(toCell('0123')).toBe("'0123");
+  expect(toCell('')).toBe('');
+  expect(toCell(null)).toBe('');
+  expect(toCell(0)).toBe(0);
+  expect(toCell(false)).toBe(false);
 });
 
-test('patchRow rejects unknown columns', () => {
-  expect(() => patchRow(H, ['u_1', 'A', 'x'], { nope: 1 })).toThrow('unknown column: nope');
+test('columnRuns skips excluded and blank headers', () => {
+  expect(columnRuns(['a', 'b', 'big', 'c', '', 'd'], ['big'])).toEqual([[0, 1], [3, 3], [5, 5]]);
+  expect(columnRuns(['a', 'b'])).toEqual([[0, 1]]);
 });

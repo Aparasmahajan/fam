@@ -6,12 +6,27 @@
  */
 
 /**
- * Route table. auth: 'none' | 'optional' | 'required'.
- * Later phases add handlers here (createGroup, joinGroup, pushLocations, ...).
+ * Route table. auth: 'none' | 'optional' | 'required'. lock: run inside the script lock (all writes).
+ * A function, not a constant: Apps Script loads files in no guaranteed order, so the handlers
+ * (defined in other files) may not exist yet while this file is being loaded.
  */
-const ROUTES = {
-  health: { auth: 'none', fn: handleHealth },
-};
+function routes() {
+  return {
+    health: { auth: 'none', fn: handleHealth },
+    createGroup: { auth: 'optional', lock: true, fn: handleCreateGroup },
+    joinGroup: { auth: 'optional', lock: true, fn: handleJoinGroup },
+    leaveGroup: { auth: 'required', lock: true, fn: handleLeaveGroup },
+    updateGroup: { auth: 'required', lock: true, fn: handleUpdateGroup },
+    regenerateInvite: { auth: 'required', lock: true, fn: handleRegenerateInvite },
+    setRole: { auth: 'required', lock: true, fn: handleSetRole },
+    removeMember: { auth: 'required', lock: true, fn: handleRemoveMember },
+    deleteGroup: { auth: 'required', lock: true, fn: handleDeleteGroup },
+    updateProfile: { auth: 'required', lock: true, fn: handleUpdateProfile },
+    setSharing: { auth: 'required', lock: true, fn: handleSetSharing },
+    pushLocations: { auth: 'required', lock: true, fn: handlePushLocations },
+    getGroupState: { auth: 'required', fn: handleGetGroupState },
+  };
+}
 
 function handleHealth(_data, _user, _req, ctx) {
   return { apiVersion: API_VERSION, appMinVersion: ctx.cfg('app_min_version') };
@@ -27,7 +42,7 @@ function errEnvelope(code, message, now) {
 
 /**
  * Pure routing core, so it can be unit-tested without Apps Script.
- * ctx = {routes, cfg(key), now(), authenticate(auth, optional), rateLimit(user)}
+ * ctx = {routes, cfg(key), now(), authenticate(auth, optional), rateLimit(user), withLock(fn)}
  * Returns {envelope, log}. `log` never contains coordinates or tokens.
  */
 function dispatch(body, ctx) {
@@ -65,7 +80,8 @@ function dispatch(body, ctx) {
       if (user) ctx.rateLimit(user);
     }
     const data = (req.data && typeof req.data === 'object' && !Array.isArray(req.data)) ? req.data : {};
-    const result = route.fn(data, user, req, ctx);
+    const run = () => route.fn(data, user, req, ctx);
+    const result = route.lock ? ctx.withLock(run) : run();
     return finish(okEnvelope(result, ctx.now()));
   } catch (ex) {
     if (ex instanceof ApiError) return finish(errEnvelope(ex.code, ex.message, ctx.now()));
@@ -74,21 +90,34 @@ function dispatch(body, ctx) {
   }
 }
 
-/** Real Apps Script context. Auth/rate limiting arrive in Phase 1 (Auth.js). */
+const LOCK_WAIT_MS = 10000;
+
+/** Runs fn while holding the script lock; LOCK_TIMEOUT (retryable) if it can't be had in 10 s. */
+function withScriptLock(fn) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_WAIT_MS)) throw new ApiError('LOCK_TIMEOUT');
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Real Apps Script context. */
 function liveContext() {
-  return {
-    routes: ROUTES,
+  const ctx = {
+    routes: routes(),
     cfg: cfg,
     now: () => Date.now(),
-    authenticate: (auth, optional) => {
-      if (typeof authenticate === 'function') return authenticate(auth, optional);
-      throw new ApiError('INTERNAL', 'auth not implemented');
-    },
-    rateLimit: user => { if (typeof rateLimit === 'function') rateLimit(user); },
+    authenticate: (auth, optional) => authenticate(auth, optional, ctx.now()),
+    rateLimit: user => rateLimit(user, ctx.now()),
+    withLock: withScriptLock,
   };
+  return ctx;
 }
 
 function doPost(e) {
+  resetTableCache();
   const body = e && e.postData ? e.postData.contents : '';
   const res = dispatch(body, liveContext());
   console.log(JSON.stringify(res.log));
@@ -103,5 +132,5 @@ function doGet() {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { ROUTES, dispatch, okEnvelope, errEnvelope, handleHealth };
+  module.exports = { dispatch, okEnvelope, errEnvelope, handleHealth };
 }

@@ -107,7 +107,8 @@ Sheet owner (one-time, ~10 min):
 ### 3.3 Request hardening
 - Every request: `auth.uid` + `auth.tok` → hash → compare (constant time) with `Users.token_hash`.
 - Rate limit: `CacheService` counter `rl_<uid>_<minute>` ≤ 30/min → `RATE_LIMITED`.
-- Join brute-force: counter `jf_<code>_<hour>` ≤ 10 failures.
+- Join brute-force: one counter for all callers, `jf_<hour>` ≤ 50 wrong invite codes per hour (a per-code counter wouldn't stop someone trying many codes). Wrong create codes: `cf_<hour>` ≤ 20 per hour.
+- Auth records are cached 5 min (`au_<uid>`, invalidated on any change to the user). `Users.last_seen` is written at most every 5 min per user.
 - Payload validation: types, ranges (lat −90..90, lng −180..180, acc 0..5000), string lengths, max batch 200 points, `ts` within [now − 7 d, now + 5 min].
 - Sheet tabs protected (owner-only edit) to prevent accidental manual changes.
 
@@ -115,7 +116,7 @@ Sheet owner (one-time, ~10 min):
 
 ## 4. Data model — Google Sheet schema
 
-Conventions: row 1 = headers; code accesses columns **by header name** (a header→index map), so columns can be added without breaking anything. Timestamps are UTC epoch ms numbers. Booleans are `TRUE`/`FALSE`.
+Conventions: row 1 = headers; code accesses columns **by header name** (a header→index map), so columns can be added without breaking anything. Timestamps are UTC epoch ms numbers. Booleans are `TRUE`/`FALSE`. Strings are written with a leading apostrophe (`Store.toCell`) so Sheets keeps them as text: otherwise names, phone numbers or invite codes such as `0123`, `+91…`, `TRUE` or `1/2` would turn into numbers, booleans or dates. Reads of `Users` skip the `avatar` column unless avatars are needed.
 
 ### 4.1 Main spreadsheet "Fam DB"
 
@@ -213,7 +214,7 @@ Conventions: row 1 = headers; code accesses columns **by header name** (a header
 | max_places_per_group | 30 | |
 | inactive_hours | 6 | SAF-08 |
 | create_code | (random) | needed to create a group without an existing membership |
-| history_folder_id | (blank) | Drive folder for history files (blank = root) |
+| history_folder_id | (blank) | Drive folder for history files (blank = root). Not used yet: moving files needs the full Drive scope. |
 | fcm_project_id | | Firebase project id |
 
 Script Properties (not visible in the sheet): `salt`, `hist_<YYYYMM>` → spreadsheet id.
@@ -236,13 +237,15 @@ Script Properties (not visible in the sheet): `salt`, `hist_<YYYYMM>` → spread
 | `EndpointEntity` | url, user_id, encrypted token ref, create_code (if any) |
 | `GroupEntity` | group_id, endpoint_url, name, my_role, my_sharing, places_version, e2e, last_event_server_ts |
 | `MemberEntity` | group_id, user_id, name, color, role, sharing, avatar_hash, phone |
-| `LatestLocationEntity` | user_id, ts, lat, lng, acc, spd, brg, bat, chg, act, updated_at, paused |
+| `LatestLocationEntity` | **(group_id, user_id)**, ts, lat, lng, acc, spd, brg, bat, chg, act, updated_at. Keyed per group: a user can be visible in one group and hidden in another, so one group's data must never show on another group's map. |
 | `AvatarEntity` | user_id, hash, bytes |
 | `PendingPointEntity` | id (auto), ts, lat, lng, acc, spd, brg, alt, bat, chg, act, net, for_history (bool), endpoint_url |
 | `PlaceEntity` | place_id, group_id, name, icon, lat, lng, radius_m |
 | `EventEntity` | event_id, group_id, user_id, type, place_id, ts, server_ts, payload, read, notified |
 | `PendingEventEntity` | outgoing events not yet acknowledged by the server |
 | `GeofenceStateEntity` | place_id, last_transition, last_transition_ts (debounce) |
+
+Phase 1 ships endpoints, groups, members, latest, places, avatars and pending points (DB v2; v1 from Phase 0 never held data, so v1 → v2 is a destructive rebuild). The other entities arrive with real migrations in later phases. Member paused/sharing flags live on `MemberEntity`.
 | `HistoryCacheEntity` | user_id, day, points JSON, fetched_at (cache for the timeline) |
 | `AlertPrefEntity` | group_id, user_id, place_id, arrive, leave |
 
@@ -280,16 +283,16 @@ Script Properties (not visible in the sheet): `salt`, `hist_<YYYYMM>` → spread
 | Action | Auth | data (in) | data (out) |
 |---|---|---|---|
 | `createGroup` | optional | `{name, createCode?, profile?:{name,avatar,phone}}` | `{user?:{uid,tok}, group, inviteCode, inviteExpires}` |
-| `joinGroup` | optional | `{code, profile?}` | `{user?:{uid,tok}, group, members, places}` |
+| `joinGroup` | optional | `{code, profile?}` | `{user?:{uid,tok}, group, members, latest, places, placesVersion}` (joining again is a no-op with the same shape) |
 | `leaveGroup` | ✓ | `{groupId}` | `{}` |
 | `updateGroup` | admin | `{groupId, name?, settings?}` | `{group}` |
 | `regenerateInvite` | admin | `{groupId}` | `{inviteCode, inviteExpires}` |
 | `setRole` / `removeMember` | admin | `{groupId, userId, role?}` | `{}` |
 | `deleteGroup` | admin | `{groupId}` | `{}` |
 | `updateProfile` | ✓ | `{name?, avatar?, phone?, fcmToken?}` | `{avatarHash}` |
-| `setSharing` | ✓ | `{groupId?, sharing?, pausedUntil?}` | `{}` |
-| `pushLocations` | ✓ | `{points:[{ts,lat,lng,acc,spd,brg,alt,bat,chg,act,net,h}], enc?}` (`h` = goes to history) | `{accepted, latestTs, boostUntil?}` |
-| `getGroupState` | ✓ | `{groupId, sinceEvent, placesVersion, avatarHashes?}` | `{group, members[], latest[], events[], places?, placesVersion, avatars?}` |
+| `setSharing` | ✓ | `{groupId?, sharing?, pausedUntil?}` | `{}`. Sharing off removes the group from the stored Latest `vis` at once. Sharing on takes effect with the next upload (the client sends a fresh point), so a point taken while sharing was off is never shown. `pausedUntil`: 0 = resume, `9e15` = until resumed. |
+| `pushLocations` | ✓ | `{points:[{ts,lat,lng,acc,spd,brg,alt,bat,chg,act,net,h}], enc?}` (`h` = goes to history; ≤ 200 points) | `{accepted, dropped, latestTs, paused?, boostUntil?}`. On `ok` the client deletes every point it sent: invalid points are dropped for good, and a paused user's points are never stored. |
+| `getGroupState` | ✓ | `{groupId, sinceEvent, placesVersion, avatarHashes?}` | `{group (+myRole), members[], latest[], events[], places?, placesVersion, avatars?}`. `members[]` = `{userId, name, role, color, sharing, paused, avatarHash, phone, joinedAt, lastSeen}`. `avatars` = at most 5 per response, for members whose hash differs from `avatarHashes`. |
 | `getHistory` | ✓ | `{groupId, userId, from, to}` | `{points[]}` |
 | `addPlace` / `updatePlace` / `deletePlace` | ✓ | place fields | `{place, placesVersion}` |
 | `postEvents` | ✓ | `{events:[{eventId,type,ts,placeId?,groupIds?,payload}]}` | `{stored:[eventId]}` (idempotent) |
@@ -298,6 +301,8 @@ Script Properties (not visible in the sheet): `salt`, `hist_<YYYYMM>` → spread
 | `health` | none | `{}` | `{apiVersion, appMinVersion}` |
 
 ### 5.3 Core handler logic
+
+Every action that writes runs entirely inside `LockService.getScriptLock()` (route flag `lock` in `Main.routes()`), so read-then-write is safe and two requests never create the same row, file or tab. Only `getGroupState` and `health` run without the lock. Any member (not only admins) sees the group's invite code and can share it; only admins can regenerate it.
 
 **`pushLocations`**
 ```
@@ -383,7 +388,7 @@ return {user?, group, members, places}
 ## 6. Android client architecture
 
 ### 6.1 Stack
-Kotlin 2.x · Jetpack Compose (Material 3) · Navigation Compose · Hilt · Room · DataStore · Retrofit + OkHttp + kotlinx.serialization · Play Services Location · Maps Compose · Firebase Messaging · WorkManager · Coil · ML Kit barcode scanning (QR) · ZXing core (QR generation) · Timber.
+Kotlin 2.x · Jetpack Compose (Material 3) · Navigation Compose · Hilt · Room · DataStore · Retrofit + OkHttp + kotlinx.serialization · Play Services Location · Maps Compose · Firebase Messaging · WorkManager · ML Kit **Google code scanner** (QR scanning runs inside Play services, so the app needs no camera permission) · ZXing core (QR generation) · Timber. Avatars are small JPEG bytes in Room, decoded directly (no Coil).
 
 ### 6.2 Project layout (single `app` module for v1)
 
@@ -474,6 +479,8 @@ Overlays (temporary, return to the base state when they end):
 | SOS | HIGH_ACCURACY | 5 s / 5 s | 0 m | every 10 s | yes |
 | *Battery saver mode* | LOW_POWER | ≥ 5 min | 100 m | every 10 min | yes |
 
+**Phase 1 (shipped):** a fixed two-state policy using the fallback rules below: STATIONARY (balanced power, 5 min / 2 min) ↔ MOVING (high accuracy, 60 s / 30 s). STATIONARY → MOVING when speed > 1.5 m/s or > 50 m from where the user stopped (fixes ≤ 50 m accuracy); MOVING → STATIONARY after 5 min without moving 25 m. `act` is guessed from speed. Activity recognition, DRIVING/BOOST/SOS states and battery saver arrive in Phase 3.
+
 **Inputs:** Activity Recognition **Transition API** (STILL, WALKING, RUNNING, ON_BICYCLE, IN_VEHICLE, enter/exit).
 **Fallback without the activity permission:** speed > 7 m/s for 2 fixes → DRIVING; displacement > 50 m in 2 min → WALKING; < 25 m displacement for 5 min → STATIONARY.
 
@@ -489,7 +496,9 @@ onFix(loc):
   if shouldFlush(state, queue): LocationRepository.flush()
 ```
 
-`flush()`: take up to 200 oldest pending points + make sure the newest point is included → `pushLocations` → delete the accepted points. On failure → `UploadWorker` (`NetworkType.CONNECTED`, exponential backoff starting at 30 s). Queue cap: 5,000 points / 7 days.
+`flush()`: take up to 200 oldest pending points + make sure the newest point is included → `pushLocations` → delete the sent points (the server's answer covers all of them). On failure → `UploadWorker` (`NetworkType.CONNECTED`, exponential backoff starting at 30 s). Queue cap: 5,000 points / 7 days. Phase 1 flushes after every queued point (≈ 1 request/min while moving, one per 15 min while still), which meets "others see movement within ~30 s"; batching then only happens when offline. A forced point (first fix after start, after joining, sharing back on, resume) is always sent. Mock locations are dropped in release builds.
+
+Pause keeps the service running in the foreground (notification "Paused until 15:30" + Resume) with no location requests; the pause is applied on the device first and told to each endpoint best-effort.
 
 ### 7.3 Service lifecycle
 - Start: after onboarding when ≥ 1 group has sharing on. `startForeground(id, notification, FOREGROUND_SERVICE_TYPE_LOCATION)`.

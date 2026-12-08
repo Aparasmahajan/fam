@@ -50,6 +50,52 @@ function newSecret() {
   return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/, '');
 }
 
+/** SHA-256 of a UTF-8 string, as lowercase hex. */
+function sha256Hex(s) {
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s), Utilities.Charset.UTF_8);
+  return bytes.map(b => ((b + 256) % 256).toString(16).padStart(2, '0')).join('');
+}
+
+/** String compare whose time doesn't depend on where the strings differ. Pure. */
+function constantTimeEqual(a, b) {
+  a = String(a);
+  b = String(b);
+  let diff = a.length ^ b.length;
+  const n = Math.max(a.length, b.length);
+  for (let i = 0; i < n; i++) diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  return diff === 0;
+}
+
+/** Cell → string ('' for empty). Pure. */
+function str(v) {
+  return v === null || v === undefined ? '' : String(v);
+}
+
+/** Cell → number, or `dflt` when empty/not numeric. Pure. */
+function num(v, dflt) {
+  if (v === '' || v === null || v === undefined) return dflt;
+  const n = Number(v);
+  return isFinite(n) ? n : dflt;
+}
+
+/** Cell → number or null (for optional numeric API fields). Pure. */
+function numOrNull(v) {
+  return num(v, null);
+}
+
+/** Sheet boolean (true / "TRUE") → boolean. Pure. */
+function truthy(v) {
+  return v === true || v === 'TRUE' || v === 'true';
+}
+
+function parseJson(s, dflt) {
+  if (!s) return dflt;
+  try { return JSON.parse(s); } catch (_) { return dflt; }
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { API_VERSION, SECOND, MINUTE, HOUR, DAY, ERROR_CODES, ApiError, idFromHex };
+  module.exports = {
+    API_VERSION, SECOND, MINUTE, HOUR, DAY, ERROR_CODES, ApiError, idFromHex,
+    constantTimeEqual, str, num, numOrNull, truthy, parseJson,
+  };
 }
